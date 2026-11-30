@@ -283,14 +283,28 @@ function _mdParseBlocks(text){
   return blocks;
 }
 var _mdMention=null; // set by <Markdown mentions> for the duration of its render: [{name,lc,ref}] longest first
+function _mdNz(s){return String(s).split("").map(function(c){return c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\u03c2/g,"\u03c3");}).join("");} // lower-case, accent-blind, final-sigma-blind (Greek ready)
+function _mdGMatch(t,n){ // Greek title match word by word, tolerant of endings (cases/plurals): returns consumed length or -1
+  var nw=n.split(" "),p=0;
+  for(var i=0;i<nw.length;i++){
+    if(i){if(t.charAt(p)!==" ")return -1;p++;}
+    var mt=/^[^\s.,;:!?\u2026\u00bb\u00ab"'()\[\]]+/.exec(t.slice(p));if(!mt)return -1;
+    var w=mt[0],v=nw[i];
+    if(w!==v){var k=0;while(k<w.length&&k<v.length&&w.charAt(k)===v.charAt(k))k++;if(k<Math.max(3,Math.max(w.length,v.length)-3))return -1;}
+    p+=w.length;
+  }
+  return p;
+}
 function _mdFindMention(cand,bracket){
-  var lc=cand.toLowerCase();
+  var lc=_mdNz(cand);
   for(var i=0;i<_mdMention.length;i++){
     var m=_mdMention[i];
-    if(bracket){if(m.lc===lc.trim()) return {m:m,len:cand.length};}
+    var gr=/[\u0370-\u03ff]/.test(m.lc);
+    if(bracket){if(m.lc===lc.trim()) return {m:m,len:cand.length};if(gr&&_mdGMatch(lc.trim(),m.lc)===lc.trim().length) return {m:m,len:cand.length,d:cand.trim()};}
+    else if(gr&&_mdGMatch(lc,m.lc)>0){var gl=_mdGMatch(lc,m.lc);return {m:m,len:gl,d:cand.slice(0,gl)};}
     else if(lc.indexOf(m.lc)===0){
       var nx=lc.charAt(m.lc.length);
-      if(!nx||!/[a-z0-9]/.test(nx)) return {m:m,len:m.lc.length};
+      if(!nx||!(/[\u0370-\u03ff]/.test(m.lc)?/[a-z0-9]/:/[a-z0-9\u0370-\u03ff]/).test(nx)) return {m:m,len:m.lc.length};
     }
   }
   return null;
@@ -324,7 +338,7 @@ function _mdInline(text){
     var mConsumed=0;
     if(bestPat.t==="m"){
       var br=best[1]!=null,hit=_mdFindMention(br?best[1]:best[2],br);
-      if(hit){out.push({t:"m",v:hit.m.name,ref:hit.m.ref});mConsumed=br?best[0].length:1+hit.len;}
+      if(hit){out.push({t:"m",v:hit.d||hit.m.name,ref:hit.m.ref,it:hit.m.it});mConsumed=br?best[0].length:1+hit.len;}
       else{out.push({t:"text",v:"@"});mConsumed=1;}
     }
     var consumedLen=bestPat.t==="m"?mConsumed:(bestPat.t==="ig")?(best[0].length-(best[1]?best[1].length:0)):best[0].length;
@@ -340,7 +354,7 @@ function _mdRenderInline(tokens,kp){
     if(tok.t==="b") return <strong key={key}>{_mdRenderInline(tok.children,key)}</strong>;
     if(tok.t==="i") return <em key={key}>{_mdRenderInline(tok.children,key)}</em>;
     if(tok.t==="bi") return <strong key={key}><em>{_mdRenderInline(tok.children,key)}</em></strong>;
-    if(tok.t==="m") return <span key={key} className="jlink" title={"Go to "+tok.v} onClick={function(e){e.stopPropagation();if(window.__jnGo)window.__jnGo(tok.ref);}}>{tok.v}</span>;
+    if(tok.t==="m") return <span key={key} className="jlink" title={"Open "+tok.v} onClick={function(e){e.stopPropagation();if(window.__jnPeek)window.__jnPeek(tok.ref,tok.it);else if(window.__jnGo)window.__jnGo(tok.ref);}}>{tok.v}</span>;
     if(tok.t==="a") return <a key={key} href={tok.href} target="_blank" rel="noopener noreferrer" onClick={function(e){e.stopPropagation();}} style={{color:"var(--arcane-g)",textDecoration:"underline"}}>{tok.v}</a>;
     return null;
   });
@@ -4309,6 +4323,47 @@ function GlossPopHost(){
     </div>
   </div>;
 }
+// Peek window for @mentions: shows the linked note in a pop-up (like glossary terms). "Take me there" jumps to it and opens it for editing.
+function NotePeekHost(){
+  const [st,setSt]=React.useState([]);
+  window.__jnPeek=function(ref,it){setSt(function(p){return p.concat([{ref:ref,it:it||{}}]);});};
+  React.useEffect(function(){if(!st.length)return;var h=function(e){if(e.key==="Escape")setSt([]);};document.addEventListener("keydown",h);return function(){document.removeEventListener("keydown",h);};},[st.length]);
+  if(!st.length)return null;
+  var cur=st[st.length-1],ref=cur.ref,it=cur.it;
+  var cfg=_JCFG[ref.sec]||{t:"ti",b:"tx"};
+  var title=String(it[cfg.t]||"").trim()||"(untitled)";
+  var sub=cfg.s?String(it[cfg.s]||"").trim():"";
+  var body=String(it[cfg.b]||"");
+  var disp=cfg.dispo&&_J_DISPO[it.ty]?_J_DISPO[it.ty]:null;
+  var H="'Cinzel',serif",G="'EB Garamond',serif";
+  var btn={cursor:"pointer",fontFamily:H,fontSize:10,letterSpacing:1,textTransform:"uppercase",color:"var(--gold-l)",border:"1px solid rgba(201,150,42,.5)",background:"rgba(201,150,42,.1)",borderRadius:3,padding:"8px 14px",whiteSpace:"nowrap"};
+  return <div onClick={function(){setSt([]);}} style={{position:"fixed",inset:0,height:"100dvh",background:"rgba(0,0,0,.72)",zIndex:100020,display:"flex",alignItems:"center",justifyContent:"center",padding:16,boxSizing:"border-box"}}>
+    <div role="dialog" aria-modal="true" aria-label={title} onClick={function(e){e.stopPropagation();}} style={{background:"#1a1410",border:"1px solid rgba(201,150,42,.5)",borderRadius:4,padding:"16px 18px",maxWidth:480,width:"100%",maxHeight:"100%",overflowY:"auto",boxSizing:"border-box",color:"var(--parch)"}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:2}}>
+        <span style={{fontFamily:H,fontSize:9,letterSpacing:1.5,textTransform:"uppercase",color:"rgba(200,175,250,0.97)",border:"1px solid rgba(184,154,240,.4)",borderRadius:9,padding:"1px 8px"}}>{ref.label||"Note"}</span>
+        {ref.sec==="nt1"&&it.sn!=null&&String(it.sn)!==""&&<span style={{fontFamily:H,fontSize:9,letterSpacing:1.5,textTransform:"uppercase",color:"rgba(235,195,100,0.92)"}}>{"Session "+it.sn}</span>}
+        {disp&&<span style={{fontFamily:H,fontSize:9,letterSpacing:1.5,textTransform:"uppercase",padding:"1px 8px",borderRadius:9,background:disp.bg,border:"1px solid "+disp.bd,color:disp.c}}>{it.ty}</span>}
+      </div>
+      <div style={{fontFamily:H,fontSize:17,fontWeight:700,color:"var(--gold-l)",margin:"4px 0 2px"}}>{title}</div>
+      {sub&&<div style={{fontFamily:G,fontSize:14,fontStyle:"italic",color:"rgba(232,213,176,0.9)",marginBottom:6}}>{sub}</div>}
+      {it.ds!=null&&String(it.ds).trim()&&<div style={{margin:"6px 0 8px",padding:"6px 10px",background:"rgba(123,79,207,.1)",borderLeft:"2px solid rgba(184,154,240,.5)"}}>
+        <div style={{fontFamily:H,fontSize:8,letterSpacing:1.5,textTransform:"uppercase",color:"rgb(184,154,240)",marginBottom:3}}>From the DM</div>
+        <div style={{fontFamily:G,fontSize:14,lineHeight:1.5}}><Markdown text={it.ds} mentions /></div>
+      </div>}
+      {body.trim()?<div style={{fontFamily:G,fontSize:14,lineHeight:1.5,margin:"6px 0 4px"}}><Markdown text={body} mentions /></div>:(!(it.ds!=null&&String(it.ds).trim())&&<div style={{fontFamily:G,fontSize:13,fontStyle:"italic",color:"rgba(232,213,176,0.78)",margin:"6px 0 4px"}}>No notes yet.</div>)}
+      <div style={{display:"flex",gap:8,marginTop:14,justifyContent:"flex-end",flexWrap:"wrap"}}>
+        {st.length>1&&<button type="button" style={btn} onClick={function(){setSt(function(p){return p.slice(0,-1);});}}>Back</button>}
+        <button type="button" style={btn} onClick={function(){setSt([]);}}>Close</button>
+        <button type="button" style={Object.assign({},btn,{background:"rgba(201,150,42,.22)"})} onClick={function(){setSt([]);if(window.__jnGo)window.__jnGo(ref);}}>Take me there</button>
+      </div>
+    </div>
+  </div>;
+}
+function _peekMount(){
+  if(window.__peekHost)return;
+  try{var d=document.createElement("div");document.body.appendChild(d);window.__peekHost=ReactDOM.createRoot(d);window.__peekHost.render(<NotePeekHost />);}catch(e){}
+}
+setTimeout(_peekMount,0);
 function _glossMount(){
   if(window.__glossHost)return;
   try{
@@ -5838,6 +5893,25 @@ function _jDate(d){
 }
 function _jToday(){var d=new Date(),z=function(n){return (n<10?"0":"")+n;};return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate());}
 
+// Per-item sharing with the players: not shared, title only, or title + description. The players can never edit what is shared.
+function ShareChoice({it,cfg,onUpd}){
+  var mode=it.sy?(it.sd?"d":"t"):"n";
+  var set=function(m){
+    if(m!=="n"&&!it.sid)onUpd("sid",cfg.share+Date.now().toString(36)+Math.random().toString(36).slice(2,6));
+    onUpd("sy",m!=="n");onUpd("sd",m==="d");
+  };
+  var opts=cfg.session
+    ?[["n","Not shared"],["t","Basic info"],["d","All info"]]
+    :[["n","Not shared"],["t","Basic info"],["d","All info"]];
+  var hint=mode==="n"?"Players do not see this.":mode==="t"?(cfg.session?"Basic info: title, number and in-world dates. The session text stays private. Players write their own notes.":"Basic info: title"+(cfg.s?" and "+(cfg.dispo?"role":"role / region")+"":"")+". The notes stay private. Players write their own notes."+(cfg.dispo?" Disposition is never shared; each player marks their own.":"")):(cfg.session?"All info: also the session text below. Players see it and cannot change it. They still have their own notes box on the session.":"All info: also the notes below. Players see them and cannot change them. They still have their own notes box next to it."+(cfg.dispo?" Disposition is never shared; each player marks their own.":""));
+  return <div role="group" aria-label="Share with players" style={{marginBottom:8}}>
+    <div style={{fontFamily:"'Cinzel',serif",fontSize:9,letterSpacing:1.5,textTransform:"uppercase",color:"rgba(200,175,250,0.97)",marginBottom:4}}>Share with players</div>
+    <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+      {opts.map(function(o){var a=mode===o[0];return <button key={o[0]} type="button" aria-pressed={a} onClick={function(){set(o[0]);}} style={{cursor:"pointer",fontFamily:"'Cinzel',serif",fontSize:9,letterSpacing:1,textTransform:"uppercase",padding:"4px 10px",borderRadius:9,background:a?"rgba(74,156,92,.18)":"rgba(0,0,0,.2)",border:"1px solid "+(a?"rgba(74,156,92,.6)":"rgba(201,150,42,.2)"),color:a?"#7cc98a":"rgba(232,213,176,0.86)"}}>{o[1]}</button>;})}
+    </div>
+    <div style={{fontFamily:"'EB Garamond',serif",fontSize:12,fontStyle:"italic",color:"rgba(232,213,176,0.81)",marginTop:3}}>{hint}</div>
+  </div>;
+}
 function JournalEntry({cfg,it,i,k,ed,onUpd,onDel,onToggle,dflt}){
   var title=(it[cfg.t]||"").trim();
   var nameless=!title&&!(cfg.session&&String(it.sn==null?"":it.sn).trim());
@@ -5858,8 +5932,8 @@ function JournalEntry({cfg,it,i,k,ed,onUpd,onDel,onToggle,dflt}){
         {isEd
           ?<input className="fi" value={it[cfg.t]||""} onChange={function(e){onUpd(cfg.t,e.target.value);}} placeholder={cfg.tp} style={{fontFamily:"'Cinzel',serif",fontSize:13,color:"var(--gold-l)",marginBottom:4}} />
           :<div style={{fontFamily:"'Cinzel',serif",fontSize:13,fontWeight:700,color:"var(--gold-l)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{title||"Untitled"}</div>}
-        {!isEd&&(subTxt||dispo||((cfg.session||cfg.ev)&&it.sy))&&<div style={{display:"flex",alignItems:"center",gap:7,minWidth:0}}>
-          {(cfg.session||cfg.ev)&&it.sy&&<span title="Sent to the players" style={{fontFamily:"'Cinzel',serif",fontSize:8,letterSpacing:1.5,textTransform:"uppercase",padding:"1px 7px",borderRadius:9,background:"rgba(74,156,92,.15)",border:"1px solid rgba(74,156,92,.5)",color:"#7cc98a",flexShrink:0}}>Synced</span>}
+        {!isEd&&(subTxt||dispo||((cfg.session||cfg.ev||cfg.share)&&it.sy))&&<div style={{display:"flex",alignItems:"center",gap:7,minWidth:0}}>
+          {(cfg.session||cfg.ev||cfg.share)&&it.sy&&<span title={it.sd||cfg.ev?"Sent to the players: all info":"Sent to the players: basic info"} style={{fontFamily:"'Cinzel',serif",fontSize:8,letterSpacing:1.5,textTransform:"uppercase",padding:"1px 7px",borderRadius:9,background:"rgba(74,156,92,.15)",border:"1px solid rgba(74,156,92,.5)",color:"#7cc98a",flexShrink:0}}>{(it.sd&&!cfg.ev)?"Synced: all":"Synced: basic"}</span>}
           {dispo&&<span style={{fontFamily:"'Cinzel',serif",fontSize:8,letterSpacing:1.5,textTransform:"uppercase",padding:"1px 7px",borderRadius:9,background:_J_DISPO[dispo].bg,border:"1px solid "+_J_DISPO[dispo].bd,color:_J_DISPO[dispo].c,flexShrink:0}}>{dispo}</span>}
           {subTxt&&<span style={{fontFamily:"'EB Garamond',serif",fontSize:13,fontStyle:"italic",color:"rgba(232,213,176,0.85)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{subTxt}</span>}
         </div>}
@@ -5884,7 +5958,7 @@ function JournalEntry({cfg,it,i,k,ed,onUpd,onDel,onToggle,dflt}){
           {cfg.ev&&window.__cal&&<CalEventFields it={it} onUpd={onUpd} />}
           {cfg.session&&window.__cal&&<CalSessionFields it={it} onUpd={onUpd} />}
           {cfg.ev&&<label style={{display:"flex",alignItems:"center",gap:6,marginBottom:6,fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:1,color:"rgba(200,175,250,0.97)",cursor:"pointer"}}><input type="checkbox" checked={!!it.sy} onChange={function(e){var v=e.target.checked;if(v&&!it.sid)onUpd("sid","e"+Date.now().toString(36)+Math.random().toString(36).slice(2,6));onUpd("sy",v);}} /> Sync with players <span style={{textTransform:"none",letterSpacing:0,fontFamily:"'EB Garamond',serif",fontSize:12,fontStyle:"italic",color:"rgba(232,213,176,0.81)"}}>(title, date and notes; read-only for them; needs a date)</span></label>}
-          {cfg.session&&<label style={{display:"flex",alignItems:"center",gap:6,marginBottom:6,fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:1,color:"rgba(200,175,250,0.97)",cursor:"pointer"}}><input type="checkbox" checked={!!it.sy} onChange={function(e){var v=e.target.checked;if(v&&!it.sid)onUpd("sid","s"+Date.now().toString(36)+Math.random().toString(36).slice(2,6));onUpd("sy",v);}} /> Sync with players <span style={{textTransform:"none",letterSpacing:0,fontFamily:"'EB Garamond',serif",fontSize:12,fontStyle:"italic",color:"rgba(232,213,176,0.81)"}}>(title, number and in-world dates only; your notes are never sent)</span></label>}
+          {cfg.share&&<ShareChoice it={it} cfg={cfg} onUpd={onUpd} />}
           {cfg.dispo&&<div style={{display:"flex",gap:6,marginBottom:6,flexWrap:"wrap"}}>
             {["ally","enemy","neutral"].map(function(d){var a=dispo===d,D=_J_DISPO[d];
               return <span key={d} onClick={function(){onUpd("ty",d);}} style={{cursor:"pointer",fontFamily:"'Cinzel',serif",fontSize:9,letterSpacing:1.5,textTransform:"uppercase",padding:"3px 10px",borderRadius:9,userSelect:"none",background:a?D.bg:"rgba(0,0,0,.2)",border:"1px solid "+(a?D.bd:"rgba(201,150,42,.15)"),color:a?D.c:"rgba(232,213,176,0.76)"}}>{d}</span>;})}
@@ -5902,6 +5976,11 @@ function JournalEntry({cfg,it,i,k,ed,onUpd,onDel,onToggle,dflt}){
 function JournalSection({cfg,listKey,items,pred,onUpd,onDel,onToggle,onAdd,extraTop,extraRows}){
   const ed=useEditSet();
   const [flt,setFlt]=React.useState("all");
+  const [sm,setSm0]=React.useState(function(){try{return localStorage.getItem("jsort_"+listKey)||"added";}catch(e){return "added";}});
+  const setSm=function(v){setSm0(v);try{localStorage.setItem("jsort_"+listKey,v);}catch(e){}};
+  var sortable=!!cfg.share&&!cfg.session&&!cfg.ev;
+  var hasDm=(items||[]).some(function(it){return it&&it.dm;});
+  var sMode=sortable?((sm==="dm"&&!hasDm)||(sm==="dispo"&&!cfg.dispo)?"added":sm):"added";
   var rows=(items||[]).map(function(it,i){return {it:it,i:i};});
   var counts={ally:0,enemy:0,neutral:0};
   if(cfg.dispo) rows.forEach(function(x){var d=_J_DISPO[x.it.ty]?x.it.ty:"neutral";counts[d]++;});
@@ -5911,6 +5990,13 @@ function JournalSection({cfg,listKey,items,pred,onUpd,onDel,onToggle,onAdd,extra
     if(pa!==pb) return pb-pa;
     if(cfg.cmp) return cfg.cmp(a,b);
     if(cfg.session){var na=parseFloat(a.it.sn),nb=parseFloat(b.it.sn);na=isNaN(na)?-1:na;nb=isNaN(nb)?-1:nb;if(na!==nb) return nb-na;return b.i-a.i;}
+    if(sortable&&sMode!=="added"){
+      var ta=String(a.it[cfg.t]||"").trim(),tb=String(b.it[cfg.t]||"").trim();
+      if(sMode==="az"){if(!ta!==!tb)return ta?-1:1;return ta.localeCompare(tb,undefined,{sensitivity:"base",numeric:true})||a.i-b.i;}
+      if(sMode==="new")return b.i-a.i;
+      if(sMode==="dm"){var da=a.it.dm?0:1,db=b.it.dm?0:1;if(da!==db)return da-db;return a.i-b.i;}
+      if(sMode==="dispo"){var O={ally:0,neutral:1,enemy:2},oa=O[_J_DISPO[a.it.ty]?a.it.ty:"neutral"],ob=O[_J_DISPO[b.it.ty]?b.it.ty:"neutral"];if(oa!==ob)return oa-ob;return a.i-b.i;}
+    }
     return a.i-b.i;
   });
   var chip=function(key,label,n,col){var a=flt===key;
@@ -5938,6 +6024,16 @@ function JournalSection({cfg,listKey,items,pred,onUpd,onDel,onToggle,onAdd,extra
   var empty=(items||[]).length===0&&ex.length===0;
   return <div>
     {extraTop}
+    {sortable&&!empty&&rows.length>1&&<div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+      <label htmlFor={"jsort-"+listKey} style={{fontFamily:"'Cinzel',serif",fontSize:9,letterSpacing:1.5,textTransform:"uppercase",color:"rgba(235,195,100,0.92)"}}>Sort</label>
+      <select id={"jsort-"+listKey} value={sMode} onChange={function(e){setSm(e.target.value);}} style={{background:"rgba(0,0,0,.35)",border:"1px solid rgba(201,150,42,.3)",borderRadius:2,color:"var(--gold-l)",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:1,padding:"4px 8px",cursor:"pointer",outline:"none"}}>
+        <option value="added" style={{background:"#1a1208"}}>Order added</option>
+        <option value="az" style={{background:"#1a1208"}}>A to Z</option>
+        <option value="new" style={{background:"#1a1208"}}>Newest first</option>
+        {hasDm&&<option value="dm" style={{background:"#1a1208"}}>Shared by DM first</option>}
+        {cfg.dispo&&<option value="dispo" style={{background:"#1a1208"}}>By disposition</option>}
+      </select>
+    </div>}
     {cfg.dispo&&!empty&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
       {chip("all","All",rows.length,null)}{chip("ally","Allies",counts.ally,_J_DISPO.ally)}{chip("enemy","Enemies",counts.enemy,_J_DISPO.enemy)}{chip("neutral","Neutral",counts.neutral,_J_DISPO.neutral)}
     </div>}
@@ -5968,12 +6064,12 @@ function JournalSection({cfg,listKey,items,pred,onUpd,onDel,onToggle,onAdd,extra
   </div>;
 }
 var _JCFG={
-  npc:{icon:"user",color:"rgba(200,175,250,0.91)",t:"nm",tp:"Name...",s:"rl",sp:"Role / Relation...",b:"nt",bp:"Notes... (markdown supported)",single:"NPC",dispo:true,addLabel:"+ Add NPC",empty:"No NPCs yet. Add the people your character meets."},
-  locations:{icon:"pin",color:"rgba(130,230,225,0.88)",t:"nm",tp:"Location name...",s:"rg",sp:"Region / Type...",b:"nt",bp:"Notes... (markdown supported)",single:"location",addLabel:"+ Add Location",empty:"No locations yet. Record the places you have been."},
-  lore:{icon:"book",color:"rgba(235,195,100,0.88)",t:"ti",tp:"Title or subject...",b:"tx",bp:"Lore, history, world details... (markdown supported)",single:"lore entry",addLabel:"+ Add Lore",empty:"No lore yet. Keep the history and secrets you uncover."},
-  factions:{icon:"shield",color:"rgba(255,165,145,0.91)",t:"nm",tp:"Faction name...",s:"rl",sp:"Relation / Rank...",b:"nt",bp:"Notes... (markdown supported)",single:"faction",addLabel:"+ Add Faction",empty:"No organisations yet. Track the guilds, orders and factions you meet."},
-  nt1:{icon:"quill",color:"rgba(200,175,250,0.91)",t:"ti",tp:"Session title...",b:"tx",bp:"What happened this session... (markdown supported)",single:"session",session:true,addLabel:"+ Add Session",empty:"No sessions yet. Add one to start your campaign log."},
-  nt3:{icon:"note",color:"rgba(130,230,225,0.85)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"note",addLabel:"+ Add Note",empty:"No notes yet."},
+  npc:{share:"n",icon:"user",color:"rgba(200,175,250,0.91)",t:"nm",tp:"Name...",s:"rl",sp:"Role / Relation...",b:"nt",bp:"Notes... (markdown supported)",single:"NPC",dispo:true,addLabel:"+ Add NPC",empty:"No NPCs yet. Add the people your character meets."},
+  locations:{share:"l",icon:"pin",color:"rgba(130,230,225,0.88)",t:"nm",tp:"Location name...",s:"rg",sp:"Region / Type...",b:"nt",bp:"Notes... (markdown supported)",single:"location",addLabel:"+ Add Location",empty:"No locations yet. Record the places you have been."},
+  lore:{share:"o",icon:"book",color:"rgba(235,195,100,0.88)",t:"ti",tp:"Title or subject...",b:"tx",bp:"Lore, history, world details... (markdown supported)",single:"lore entry",addLabel:"+ Add Lore",empty:"No lore yet. Keep the history and secrets you uncover."},
+  factions:{share:"g",icon:"shield",color:"rgba(255,165,145,0.91)",t:"nm",tp:"Faction name...",s:"rl",sp:"Relation / Rank...",b:"nt",bp:"Notes... (markdown supported)",single:"faction",addLabel:"+ Add Faction",empty:"No organisations yet. Track the guilds, orders and factions you meet."},
+  nt1:{share:"s",icon:"quill",color:"rgba(200,175,250,0.91)",t:"ti",tp:"Session title...",b:"tx",bp:"What happened this session... (markdown supported)",single:"session",session:true,addLabel:"+ Add Session",empty:"No sessions yet. Add one to start your campaign log."},
+  nt3:{share:"t",icon:"note",color:"rgba(130,230,225,0.85)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"note",addLabel:"+ Add Note",empty:"No notes yet."},
   ev:{icon:"cal",color:"rgba(140,225,160,0.88)",t:"ti",tp:"Event title...",b:"tx",bp:"What happened... (markdown supported)",single:"event",ev:true,timeline:true,addLabel:"+ Add Event",empty:"No events yet. Log what happened and when; sessions with an in-world date appear here too.",
     cmp:function(a,b){var K=window.__cal?window.__cal.key:null,ka=K?K(a.it):0,kb=K?K(b.it):0;if(ka!==kb){if(ka===Infinity)return 1;if(kb===Infinity)return -1;return ka>kb?-1:1;}return b.i-a.i;}},
   cs:{icon:"note",color:"rgba(200,175,250,0.89)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"entry",addLabel:"+ Add Entry",empty:"Nothing here yet."}
@@ -6248,7 +6344,7 @@ function Page4({c,s}){
   // Names that @mentions can link to (rebuilt every render; read by <Markdown mentions> and the @ picker)
   (function(){
     var L=[],seen={};
-    var add=function(arr,field,sec,label,listKey,csid){(arr||[]).forEach(function(x,i){var nm=((x&&x[field])||"").trim();if(!nm) return;var lc=nm.toLowerCase();if(seen[lc]) return;seen[lc]=1;L.push({name:nm,lc:lc,ref:{sec:sec,i:i,label:label,lk:listKey,csid:csid}});});};
+    var add=function(arr,field,sec,label,listKey,csid){(arr||[]).forEach(function(x,i){var nm=((x&&x[field])||"").trim();if(!nm) return;var lc=_mdNz(nm);if(seen[lc]) return;seen[lc]=1;L.push({name:nm,lc:lc,it:x,ref:{sec:sec,i:i,label:label,lk:listKey,csid:csid}});});};
     add(c.npc,"nm","npc","NPC","npc");add(c.locations,"nm","locations","Place","locations");add(c.lore,"ti","lore","Lore","lore");
     add(c.factions,"nm","factions","Org","factions");add(c.nt1,"ti","nt1","Session","nt1");add(c.nt3,"ti","nt3","Note","nt3");
     (c.customSections||[]).forEach(function(cs){add(cs.items,"ti","cs:"+cs.id,cs.name||"Note","cs"+cs.id,cs.id);});
@@ -7423,10 +7519,30 @@ async function dmCalFlush(){
   _dmCalBusy=false;
 }
 setInterval(dmCalFlush,2000);
+// ── DM → players: NPCs, locations, lore, organisations and other notes ticked "Share" (basic info = title and role/region; all info adds the notes; NPC disposition is never sent) ──
+var _DM_SHARE_KEYS=["npc","locations","lore","factions","nt3"];
+var _dmShWant="",_dmShSent="",_dmShBusy=false;
+function dmShareSet(notes){
+  try{var items={};_DM_SHARE_KEYS.forEach(function(key){var cfg=_JCFG[key];((notes&&notes[key])||[]).forEach(function(x){
+    if(!x||!x.sy||!x.sid)return;
+    var o={k:key,ti:x[cfg.t]||""};
+    if(cfg.s)o.sb=x[cfg.s]||"";
+    if(x.sd)o.ds=x[cfg.b]||"";
+    items[x.sid]=o;});});
+    _dmShWant=JSON.stringify(items);}catch(e){}
+}
+async function dmShareFlush(){
+  var cfg=syncLoad();if(!cfg.on||!cfg.url||!cfg.room||!_dmShWant||_dmShBusy)return;
+  var key=cfg.url+"|"+cfg.room+"|"+_dmShWant;if(key===_dmShSent)return;
+  _dmShBusy=true;
+  try{var r=await fetch(syncBase(cfg)+"/dm/shared.json",{method:"PUT",body:JSON.stringify({v:Date.now(),items:JSON.parse(_dmShWant)})});if(r.ok)_dmShSent=key;}catch(e){}
+  _dmShBusy=false;
+}
+setInterval(dmShareFlush,2000);
 // ── DM → players: sessions ticked "Sync" (title, number, in-world dates; never the notes text) ──
 var _dmSsWant="",_dmSsSent="",_dmSsBusy=false;
 function dmSessSet(notes){
-  try{var items={};((notes&&notes.nt1)||[]).forEach(function(x){if(!x||!x.sy||!x.sid)return;var o={ti:x.ti||"",sn:x.sn==null?"":x.sn};if(x.cs&&x.cs.y!=null)o.cs=x.cs;if(x.ce&&x.ce.y!=null)o.ce=x.ce;items[x.sid]=o;});_dmSsWant=JSON.stringify(items);}catch(e){}
+  try{var items={};((notes&&notes.nt1)||[]).forEach(function(x){if(!x||!x.sy||!x.sid)return;var o={ti:x.ti||"",sn:x.sn==null?"":x.sn};if(x.sd)o.ds=x.tx||"";if(x.cs&&x.cs.y!=null)o.cs=x.cs;if(x.ce&&x.ce.y!=null)o.ce=x.ce;items[x.sid]=o;});_dmSsWant=JSON.stringify(items);}catch(e){}
 }
 async function dmSessFlush(){
   var cfg=syncLoad();if(!cfg.on||!cfg.url||!cfg.room||!_dmSsWant||_dmSsBusy)return;
@@ -7787,6 +7903,7 @@ function App(){
   const [notes,setNotes]=useState({npc:[],locations:[],lore:[],factions:[],nt1:[],nt3:[],customSections:[]});
   useEffect(function(){dmCalSet(notes);},[notes.cal]);
   useEffect(function(){dmSessSet(notes);},[notes.nt1]);
+  useEffect(function(){dmShareSet(notes);},[notes.npc,notes.locations,notes.lore,notes.factions,notes.nt3]);
   useEffect(function(){dmEvSet(notes);},[notes.calEvents]);
   const [combat,setCombat]=useState({round:1,turnId:null,started:false,combatants:[]});
   const [lightbox,setLightbox]=useState(null);
@@ -7913,7 +8030,7 @@ function App(){
         <span style={{fontFamily:"'Cinzel',serif",fontSize:14,color:"#c8affa",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{addMsg.name} added to combat</span>
       </div>
     </div>}
-    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.43.1</div>
+    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.46.2</div>
     {confirmState.open&&<ConfirmModal message={confirmState.message} confirmLabel={confirmState.confirmLabel} onYes={function(){if(confirmState.onConfirm)confirmState.onConfirm();setConfirmState({open:false,message:"",onConfirm:null});}} onNo={function(){setConfirmState({open:false,message:"",onConfirm:null});}}/>}
     <input type="file" accept="application/json,.json" ref={fileRef} style={{display:"none"}} onChange={doImport}/>
   </div>;
