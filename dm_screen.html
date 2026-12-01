@@ -283,28 +283,14 @@ function _mdParseBlocks(text){
   return blocks;
 }
 var _mdMention=null; // set by <Markdown mentions> for the duration of its render: [{name,lc,ref}] longest first
-function _mdNz(s){return String(s).split("").map(function(c){return c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\u03c2/g,"\u03c3");}).join("");} // lower-case, accent-blind, final-sigma-blind (Greek ready)
-function _mdGMatch(t,n){ // Greek title match word by word, tolerant of endings (cases/plurals): returns consumed length or -1
-  var nw=n.split(" "),p=0;
-  for(var i=0;i<nw.length;i++){
-    if(i){if(t.charAt(p)!==" ")return -1;p++;}
-    var mt=/^[^\s.,;:!?\u2026\u00bb\u00ab"'()\[\]]+/.exec(t.slice(p));if(!mt)return -1;
-    var w=mt[0],v=nw[i];
-    if(w!==v){var k=0;while(k<w.length&&k<v.length&&w.charAt(k)===v.charAt(k))k++;if(k<Math.max(3,Math.max(w.length,v.length)-3))return -1;}
-    p+=w.length;
-  }
-  return p;
-}
 function _mdFindMention(cand,bracket){
-  var lc=_mdNz(cand);
+  var lc=cand.toLowerCase();
   for(var i=0;i<_mdMention.length;i++){
     var m=_mdMention[i];
-    var gr=/[\u0370-\u03ff]/.test(m.lc);
-    if(bracket){if(m.lc===lc.trim()) return {m:m,len:cand.length};if(gr&&_mdGMatch(lc.trim(),m.lc)===lc.trim().length) return {m:m,len:cand.length,d:cand.trim()};}
-    else if(gr&&_mdGMatch(lc,m.lc)>0){var gl=_mdGMatch(lc,m.lc);return {m:m,len:gl,d:cand.slice(0,gl)};}
+    if(bracket){if(m.lc===lc.trim()) return {m:m,len:cand.length};}
     else if(lc.indexOf(m.lc)===0){
       var nx=lc.charAt(m.lc.length);
-      if(!nx||!(/[\u0370-\u03ff]/.test(m.lc)?/[a-z0-9]/:/[a-z0-9\u0370-\u03ff]/).test(nx)) return {m:m,len:m.lc.length};
+      if(!nx||!/[a-z0-9]/.test(nx)) return {m:m,len:m.lc.length};
     }
   }
   return null;
@@ -319,7 +305,7 @@ function _mdInline(text){
     {re:/\b_([^_]+?)_\b/,t:"i"},
     {re:/\[([^\]]+)\]\(([^)\s]+)\)/,t:"a"}
   ];
-  if(_mdMention&&_mdMention.length) patterns.push({re:/@\[([^\]]+)\]|@([^\n@*_`\[\]()]{1,60})/,t:"m"});
+  if(_mdMention&&_mdMention.length) patterns.push({re:/@\[([^\]]+)\]\(([^)\n]+)\)|@\[([^\]]+)\]|@([^\n@*_`\[\]()]{1,60})/,t:"m"});
   var guard=0;
   while(rest&&guard++<5000){
     var best=null,bestIdx=Infinity,bestPat=null;
@@ -337,8 +323,8 @@ function _mdInline(text){
     else if(bestPat.t==="a") out.push({t:"a",v:best[1],href:best[2]});
     var mConsumed=0;
     if(bestPat.t==="m"){
-      var br=best[1]!=null,hit=_mdFindMention(br?best[1]:best[2],br);
-      if(hit){out.push({t:"m",v:hit.d||hit.m.name,ref:hit.m.ref,it:hit.m.it});mConsumed=br?best[0].length:1+hit.len;}
+      var lk=best[2]!=null,br=lk||best[3]!=null,hit=_mdFindMention(lk?best[2]:(br?best[3]:best[4]),br);
+      if(hit){out.push({t:"m",v:hit.m.name,d:lk?best[1]:null,ref:hit.m.ref,it:hit.m.it});mConsumed=br?best[0].length:1+hit.len;}
       else{out.push({t:"text",v:"@"});mConsumed=1;}
     }
     var consumedLen=bestPat.t==="m"?mConsumed:(bestPat.t==="ig")?(best[0].length-(best[1]?best[1].length:0)):best[0].length;
@@ -354,7 +340,7 @@ function _mdRenderInline(tokens,kp){
     if(tok.t==="b") return <strong key={key}>{_mdRenderInline(tok.children,key)}</strong>;
     if(tok.t==="i") return <em key={key}>{_mdRenderInline(tok.children,key)}</em>;
     if(tok.t==="bi") return <strong key={key}><em>{_mdRenderInline(tok.children,key)}</em></strong>;
-    if(tok.t==="m") return <span key={key} className="jlink" title={"Open "+tok.v} onClick={function(e){e.stopPropagation();if(window.__jnPeek)window.__jnPeek(tok.ref,tok.it);else if(window.__jnGo)window.__jnGo(tok.ref);}}>{tok.v}</span>;
+    if(tok.t==="m") return <span key={key} className="jlink" title={"Open "+tok.v} onClick={function(e){e.stopPropagation();if(window.__jnPeek)window.__jnPeek(tok.ref,tok.it);else if(window.__jnGo)window.__jnGo(tok.ref);}}>{tok.d||tok.v}</span>;
     if(tok.t==="a") return <a key={key} href={tok.href} target="_blank" rel="noopener noreferrer" onClick={function(e){e.stopPropagation();}} style={{color:"var(--arcane-g)",textDecoration:"underline"}}>{tok.v}</a>;
     return null;
   });
@@ -4324,6 +4310,52 @@ function GlossPopHost(){
   </div>;
 }
 // Peek window for @mentions: shows the linked note in a pop-up (like glossary terms). "Take me there" jumps to it and opens it for editing.
+// "i" button next to the notes search: opens a short formatting guide (what you type / what you get).
+function MdGuideBtn(){
+  const [open,setOpen]=React.useState(false);
+  React.useEffect(function(){if(!open)return;var h=function(e){if(e.key==="Escape")setOpen(false);};document.addEventListener("keydown",h);return function(){document.removeEventListener("keydown",h);};},[open]);
+  var H="'Cinzel',serif",G="'EB Garamond',serif";
+  var ex=[
+    ["Headings","# Big heading\n## Smaller heading"],
+    ["Bold, italic, both","**bold**  *italic*  ***both***"],
+    ["Bullet list","- first\n- second"],
+    ["Numbered list","1. first\n2. second"],
+    ["Quote","> Said by someone"],
+    ["Divider line","---"],
+    ["Code","`inline code`"],
+    ["Web link","[shown text](https://example.com)"],
+    ["Table","| Name | Role |\n|---|---|\n| Mira | Spy |"]
+  ];
+  var nl=[
+    ["@Name","Link to a note by its title (name ends at the first punctuation or line end)."],
+    ["@[Name with spaces]","Same, for titles with several words."],
+    ["@[shown text](Title)","Shows \"shown text\" but opens the note called Title. Use it for other word forms or languages."]
+  ];
+  var code={fontFamily:"monospace",fontSize:12,background:"rgba(201,150,42,.12)",padding:"4px 6px",borderRadius:2,whiteSpace:"pre-wrap",overflowWrap:"anywhere",margin:0,color:"var(--parch)"};
+  var lab={fontFamily:H,fontSize:9,letterSpacing:1.5,textTransform:"uppercase",color:"rgb(184,154,240)",margin:"12px 0 4px"};
+  return <React.Fragment>
+    <span role="button" tabIndex={0} aria-label="Formatting guide" title="Formatting guide" onClick={function(){setOpen(true);}} onKeyDown={function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();setOpen(true);}}}
+      style={{cursor:"pointer",userSelect:"none",width:22,height:22,borderRadius:"50%",border:"1px solid rgba(201,150,42,.55)",color:"var(--gold-l)",display:"inline-flex",alignItems:"center",justifyContent:"center",fontFamily:G,fontStyle:"italic",fontWeight:700,fontSize:14,flexShrink:0}}>i</span>
+    {open&&<div onClick={function(){setOpen(false);}} style={{position:"fixed",inset:0,height:"100dvh",background:"rgba(0,0,0,.72)",zIndex:100010,display:"flex",alignItems:"center",justifyContent:"center",padding:16,boxSizing:"border-box"}}>
+      <div role="dialog" aria-modal="true" aria-label="Formatting guide" onClick={function(e){e.stopPropagation();}} style={{background:"#1a1410",border:"1px solid rgba(201,150,42,.5)",borderRadius:4,padding:"16px 18px",maxWidth:560,width:"100%",maxHeight:"100%",overflowY:"auto",boxSizing:"border-box",color:"var(--parch)"}}>
+        <div style={{fontFamily:H,fontSize:15,fontWeight:700,color:"var(--gold-l)"}}>Formatting guide</div>
+        <div style={{fontFamily:G,fontSize:14,margin:"4px 0 0",lineHeight:1.45}}>Notes and descriptions understand these. Type the left, get the right.</div>
+        {ex.map(function(e,i){return <div key={i}>
+          <div style={lab}>{e[0]}</div>
+          <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:8,alignItems:"start"}}>
+            <pre style={code}>{e[1]}</pre>
+            <div style={{fontFamily:G,fontSize:14,lineHeight:1.45}}><Markdown text={e[1]} /></div>
+          </div></div>;})}
+        <div style={lab}>Link to another note</div>
+        {nl.map(function(e,i){return <div key={i} style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1.4fr)",gap:8,alignItems:"start",marginBottom:6}}>
+          <pre style={code}>{e[0]}</pre><div style={{fontFamily:G,fontSize:14,lineHeight:1.45}}>{e[1]}</div></div>;})}
+        <div style={lab}>Automatic</div>
+        <div style={{fontFamily:G,fontSize:14,lineHeight:1.45}}>Spell, condition and rules terms become tap-to-read links on their own; no marks needed.</div>
+        <div style={{display:"flex",justifyContent:"flex-end",marginTop:14}}><button type="button" onClick={function(){setOpen(false);}} style={{cursor:"pointer",fontFamily:H,fontSize:10,letterSpacing:1,textTransform:"uppercase",color:"var(--gold-l)",border:"1px solid rgba(201,150,42,.5)",background:"rgba(201,150,42,.1)",borderRadius:3,padding:"8px 14px"}}>Close</button></div>
+      </div>
+    </div>}
+  </React.Fragment>;
+}
 function NotePeekHost(){
   const [st,setSt]=React.useState([]);
   window.__jnPeek=function(ref,it){setSt(function(p){return p.concat([{ref:ref,it:it||{}}]);});};
@@ -6344,7 +6376,7 @@ function Page4({c,s}){
   // Names that @mentions can link to (rebuilt every render; read by <Markdown mentions> and the @ picker)
   (function(){
     var L=[],seen={};
-    var add=function(arr,field,sec,label,listKey,csid){(arr||[]).forEach(function(x,i){var nm=((x&&x[field])||"").trim();if(!nm) return;var lc=_mdNz(nm);if(seen[lc]) return;seen[lc]=1;L.push({name:nm,lc:lc,it:x,ref:{sec:sec,i:i,label:label,lk:listKey,csid:csid}});});};
+    var add=function(arr,field,sec,label,listKey,csid){(arr||[]).forEach(function(x,i){var nm=((x&&x[field])||"").trim();if(!nm) return;var lc=nm.toLowerCase();if(seen[lc]) return;seen[lc]=1;L.push({name:nm,lc:lc,it:x,ref:{sec:sec,i:i,label:label,lk:listKey,csid:csid}});});};
     add(c.npc,"nm","npc","NPC","npc");add(c.locations,"nm","locations","Place","locations");add(c.lore,"ti","lore","Lore","lore");
     add(c.factions,"nm","factions","Org","factions");add(c.nt1,"ti","nt1","Session","nt1");add(c.nt3,"ti","nt3","Note","nt3");
     (c.customSections||[]).forEach(function(cs){add(cs.items,"ti","cs:"+cs.id,cs.name||"Note","cs"+cs.id,cs.id);});
@@ -6429,6 +6461,7 @@ function Page4({c,s}){
         <input value={noteSearch} onChange={e=>setNoteSearch(e.target.value)} placeholder="Search notes by name or text…"
           style={{flex:1,maxWidth:360,background:"rgba(0,0,0,.3)",border:"none",borderBottom:"1px solid rgba(201,150,42,.25)",color:"var(--parch)",fontFamily:"'EB Garamond',serif",fontSize:14,padding:"5px 4px",outline:"none"}} />
         {noteSearch&&<span onClick={()=>setNoteSearch("")} title="Clear search" style={{cursor:"pointer",color:"rgba(255,165,145,0.91)",fontSize:16,userSelect:"none"}}>×</span>}
+        <MdGuideBtn />
       </div>
       {[["nt1","Sessions"],["npc","NPCs"],["locations","Locations"],["lore","Lore"],["factions","Organisations"],["nt3","Other Notes"]].map(function(pr){
         var key=pr[0];
@@ -8030,7 +8063,7 @@ function App(){
         <span style={{fontFamily:"'Cinzel',serif",fontSize:14,color:"#c8affa",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{addMsg.name} added to combat</span>
       </div>
     </div>}
-    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.46.2</div>
+    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.48.0</div>
     {confirmState.open&&<ConfirmModal message={confirmState.message} confirmLabel={confirmState.confirmLabel} onYes={function(){if(confirmState.onConfirm)confirmState.onConfirm();setConfirmState({open:false,message:"",onConfirm:null});}} onNo={function(){setConfirmState({open:false,message:"",onConfirm:null});}}/>}
     <input type="file" accept="application/json,.json" ref={fileRef} style={{display:"none"}} onChange={doImport}/>
   </div>;
