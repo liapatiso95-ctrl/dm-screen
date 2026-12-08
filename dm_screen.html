@@ -6781,8 +6781,10 @@ function CombatTracker({combat,setCombat,setLightbox,onAddCreature}){
   const rollAll=function(){rollInitSet(false);};
 
   const combatRef=useRef(combat);combatRef.current=combat;
+  const _cbTurnPid=(function(){var x=(combat.combatants||[]).find(function(y){return y.id===combat.turnId;});return (combat.started&&x&&x.syncId)||"";})();
+  useEffect(function(){dmCombatSet(combat);},[combat.started,combat.round,combat.turnId,_cbTurnPid]);
   const applyTurnStart=function(p,id){var logs=[];var cs=(p.combatants||[]).map(function(c){if(c.id!==id)return c;var st=dsRollStep(c);if(!st)return c;logs.push(st.log);return Object.assign({},c,st.patch);});return {cs:cs,logs:logs};};
-  const startCombat=function(){if(!order.length)return;var p=combatRef.current;var first=sortOrder(p.combatants||[])[0];var r=applyTurnStart(p,first.id);setCombat(Object.assign({},p,{combatants:r.cs,started:true,round:1,turnId:first.id}));r.logs.forEach(pushRoll);};
+  const startCombat=function(){if(!order.length)return;var p=combatRef.current;setCombat(Object.assign({},p,{started:true,round:1,turnId:null}));}; // nobody's turn yet: the DM presses Next Turn once everyone has rolled initiative
   const resetCombat=function(){setCombat(function(p){return Object.assign({},p,{started:false,round:1,turnId:null});});};
   const nextTurn=function(){
     var p=combatRef.current;
@@ -6791,7 +6793,7 @@ function CombatTracker({combat,setCombat,setLightbox,onAddCreature}){
     var ni=idx+1, round=p.round||1;
     if(ni>=ord.length){ni=0;round++;}
     var nextC=ord[ni];
-    var combatants=(p.combatants||[]).map(function(c){return c.id!==nextC.id?c:Object.assign({},c,{conditions:tickTimers(c.conditions),spells:tickTimers(c.spells)});});
+    var combatants=(p.combatants||[]).map(function(c){return (c.id!==nextC.id||!p.turnId)?c:Object.assign({},c,{conditions:tickTimers(c.conditions),spells:tickTimers(c.spells)});});
     var q=Object.assign({},p,{combatants:combatants});
     var r=applyTurnStart(q,nextC.id);
     setCombat(Object.assign({},q,{combatants:r.cs,turnId:nextC.id,round:round,started:true}));
@@ -6858,11 +6860,41 @@ function CombatTracker({combat,setCombat,setLightbox,onAddCreature}){
   </div>;
 }
 
-function TimerChips({list,color,onAdd,onDel,placeholder,dataList}){
+
+// Hit point maximum of a player: lower it or give it back; the sheet applies it like HP changes.
+function DmMaxHp({c,upd}){
+  const [open,setOpen]=useState(false),[v,setV]=useState("");
+  if(!c||c.type!=="pc"||!c.syncId||!c.sheet)return null;
+  var d=psDerive(c.sheet),red=d.hpMaxRed||0;
+  var apply=function(n){
+    n=Math.max(0,parseInt(n)||0);
+    upd(c.id,function(p){var sh=Object.assign({},p.sheet,{hpMaxRed:n>0?""+n:""}),dd=psDerive(sh);return {sheet:sh,maxHp:dd.hpMax,hp:Math.min(p.hp||0,dd.hpMax||9999)};});
+    dmHpQueue(c.syncId,{k:"maxred",n:n});setOpen(false);
+  };
+  var nv=Math.max(0,parseInt(v)||0),preview=d.hpBase>0?(nv>0?Math.max(1,d.hpBase-nv):d.hpBase):0;
+  return <React.Fragment>
+    <span role="button" onClick={function(){setV(red?""+red:"");setOpen(true);}} title={red?"Hit point maximum is lowered by "+red+". Click to change":"Lower this player's hit point maximum"} style={{cursor:"pointer",fontSize:11,userSelect:"none",marginLeft:2,color:red?"#ffa591":"rgba(232,213,176,.5)"}}>{red?"−"+red:"max…"}</span>
+    {open&&ReactDOM.createPortal(<div style={{position:"fixed",left:0,top:0,right:0,height:"100dvh",zIndex:99996,background:"rgba(0,0,0,.7)",display:"flex",alignItems:"center",justifyContent:"center",padding:12,boxSizing:"border-box"}} onClick={function(){setOpen(false);}}>
+      <div onClick={function(e){e.stopPropagation();}} style={{background:"#1a1208",border:"1px solid rgba(201,150,42,.6)",borderRadius:4,width:"min(340px,100%)",padding:16,boxSizing:"border-box",color:PARCH,fontFamily:"'EB Garamond',serif"}}>
+        <div style={{fontFamily:"'Cinzel',serif",fontSize:14,color:GOLDL,marginBottom:6}}>Hit point maximum · {c.name}</div>
+        <div style={{fontSize:13,opacity:.85,marginBottom:8}}>Normal maximum {d.hpBase||"?"}{red?". Now "+d.hpMax+".":"."}</div>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>Lower it by <input autoFocus value={v} inputMode="numeric" placeholder="0" onChange={function(e){setV(e.target.value.replace(/[^0-9]/g,""));}} onKeyDown={function(e){if(e.key==="Enter")apply(v);}} style={Object.assign({},inp,{width:70,textAlign:"center"})}/></div>
+        {nv>0&&preview>0&&<div style={{fontSize:13,marginTop:6}}>New maximum: <b>{preview}</b></div>}
+        <div style={{fontSize:12,opacity:.7,marginTop:6}}>The player's sheet decides when it returns (its own setting, long rest by default).</div>
+        <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:12,flexWrap:"wrap"}}>
+          {red>0&&<div onClick={function(){apply(0);}} style={btn("74,156,92")}>Restore now</div>}
+          <div onClick={function(){setOpen(false);}} style={btn("232,213,176")}>Cancel</div>
+          <div onClick={function(){apply(v);}} style={btn("201,150,42")}>Apply</div>
+        </div>
+      </div>
+    </div>,document.body)}
+  </React.Fragment>;
+}
+function TimerChips({list,color,onAdd,onDel,placeholder,dataList,onToggleK}){
   const [nm,setNm]=useState(""),[t,setT]=useState("");
   const add=function(){var n=nm.trim();if(!n)return;var v=t.trim()===""?null:parseInt(t);onAdd({id:uid(),name:n,timer:(v!=null&&!isNaN(v))?v:null});setNm("");setT("");};
   return <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}>
-    {(list||[]).map(function(cd){return <div key={cd.id} style={{display:"flex",alignItems:"center",gap:4,background:"rgba("+color+",.12)",border:"1px solid rgba("+color+",.3)",borderRadius:10,padding:"2px 8px",fontFamily:"'EB Garamond',serif",fontSize:12,color:PARCH}}>{cd.name}{cd.timer!=null&&<span style={{color:cd.timer<=1?"#ffa591":"rgba("+_tc(color)+",1)",fontWeight:600}}>({cd.timer})</span>}<span onClick={function(){onDel(cd.id);}} style={{cursor:"pointer",color:"rgba(232,213,176,0.8)",marginLeft:2}}>×</span></div>;})}
+    {(list||[]).map(function(cd){return <div key={cd.id} style={{display:"flex",alignItems:"center",gap:4,background:"rgba("+color+",.12)",border:"1px solid rgba("+color+",.3)",borderRadius:10,padding:"2px 8px",fontFamily:"'EB Garamond',serif",fontSize:12,color:PARCH}}>{onToggleK&&<span onClick={function(){onToggleK(cd.id);}} title={cd.k?"Concentration, shared with the player's sheet. Click to turn off":"Click to mark this as the player's concentration (shared with their sheet)"} style={{cursor:"pointer",fontSize:9,fontWeight:700,padding:"0 4px",borderRadius:6,border:"1px solid rgba(200,175,250,.6)",background:cd.k?"rgba(123,79,207,.7)":"transparent",color:cd.k?"#fff":"rgba(200,175,250,.8)",marginRight:2}}>C</span>}{cd.name}{cd.timer!=null&&<span style={{color:cd.timer<=1?"#ffa591":"rgba("+_tc(color)+",1)",fontWeight:600}}>({cd.timer})</span>}<span onClick={function(){onDel(cd.id);}} style={{cursor:"pointer",color:"rgba(232,213,176,0.8)",marginLeft:2}}>×</span></div>;})}
     <input value={nm} onChange={function(e){setNm(e.target.value);}} onKeyDown={function(e){if(e.key==="Enter")add();}} placeholder={placeholder} list={dataList} style={Object.assign({},inp,{width:110,padding:"3px 7px",fontSize:12})}/>
     <input value={t} onChange={function(e){setT(e.target.value);}} onKeyDown={function(e){if(e.key==="Enter")add();}} placeholder="rds" title="Rounds (optional countdown)" style={Object.assign({},inp,{width:38,textAlign:"center",padding:"3px 2px",fontSize:12})}/>
     <div onClick={add} style={{cursor:"pointer",color:"rgba("+_tc(color)+",.85)",fontSize:13,userSelect:"none"}}>add</div>
@@ -6936,7 +6968,7 @@ function CombatRow({c,isTurn,upd,remove,setLightbox,onOpenRoller}){
         <span style={{fontSize:13,color:"#ffa591"}}>♥</span>
         <input value={c.hp==null?"":c.hp} onChange={function(e){var nv=parseInt(e.target.value)||0;upd(c.id,{hp:nv});dmHpAdj(c,nv);}} title="Current HP" style={Object.assign({},inp,{width:42,textAlign:"center",color:hpColor,fontWeight:600,padding:"3px 2px"})}/><DmHpPending c={c}/>
         <span style={{color:"rgba(232,213,176,0.8)",fontSize:12}}>/</span>
-        <input value={c.maxHp==null?"":c.maxHp} onChange={function(e){upd(c.id,{maxHp:parseInt(e.target.value)||0});}} title="Max HP" style={Object.assign({},inp,{width:42,textAlign:"center",padding:"3px 2px"})}/>
+        <input value={c.maxHp==null?"":c.maxHp} onChange={function(e){upd(c.id,{maxHp:parseInt(e.target.value)||0});}} title="Max HP" style={Object.assign({},inp,{width:42,textAlign:"center",padding:"3px 2px"})}/><DmMaxHp c={c} upd={upd}/>
         <span style={{fontSize:11,color:"#8ab4e8",marginLeft:4}} title="Temporary HP">+</span>
         <input value={c.tempHp?c.tempHp:""} placeholder="tmp" onChange={function(e){var tv=Math.max(0,parseInt(e.target.value)||0);upd(c.id,{tempHp:tv});dmHpTemp(c,tv);}} title="Temporary HP (damage uses it up first)" style={Object.assign({},inp,{width:38,textAlign:"center",padding:"3px 2px",color:"#8ab4e8"})}/>
       </div>
@@ -6961,6 +6993,7 @@ function CombatRow({c,isTurn,upd,remove,setLightbox,onOpenRoller}){
       <div style={{...lbl,fontSize:8,marginBottom:4,color:"rgba(200,175,250,0.87)"}}>Spells / Durations (cast by this combatant)</div>
       <TimerChips list={c.spells} color="123,79,207" placeholder="+ spell"
         onAdd={function(x){upd(c.id,function(p){return {spells:[...(p.spells||[]),x]};});}}
+        onToggleK={c.type==="pc"&&c.syncId?function(id){upd(c.id,function(p){var was=(p.spells||[]).some(function(z){return z.id===id&&z.k;});return {spells:(p.spells||[]).map(function(z){return Object.assign({},z,{k:z.id===id?!was:false});})};});}:null}
         onDel={function(id){upd(c.id,function(p){return {spells:(p.spells||[]).filter(function(z){return z.id!==id;})};});}}/>
     </div>
     {c.notesOpen&&<div style={{borderTop:"1px solid rgba("+accent+",.2)",padding:"10px 14px",background:"rgba(0,0,0,.15)"}}>
@@ -7177,7 +7210,8 @@ function psDerive(c){
   // hit points
   var conM=mod("CON");
   var calcMax=function(){var total=0,first=true;cls.forEach(function(cl){var lv=parseInt(cl.lv)||0;if(lv<1)return;var ds=parseInt((cl.hd||"d6").replace("d",""))||6;var mean=Math.ceil((ds+1)/2);var hb=psN(cl.hpBonus);for(var i=0;i<lv;i++){if(first){total+=Math.max(1,ds+conM);first=false;}else total+=Math.max(1,mean+conM);total+=hb;}});return total>0?total:0;};
-  var hpMax=c.hpAutoCalc?calcMax():(parseInt(c.hpx)||0);
+  var hpBase=c.hpAutoCalc?calcMax():(parseInt(c.hpx)||0),hpRed=parseInt(c.hpMaxRed)||0;
+  var hpMax=hpRed>0&&hpBase>0?Math.max(1,hpBase-hpRed):hpBase;
   var hpCur=(c.hpc!==""&&c.hpc!=null)?(parseInt(c.hpc)||0):hpMax;
   var hpTemp=parseInt(c.hpt)||0;
   // spellcasting
@@ -7190,7 +7224,7 @@ function psDerive(c){
   });
   var otherDcs=PS.getCharDCSources(c).filter(function(x){return (""+x.key).indexOf("spell:")!==0;});
   var spellAbl=casters.length?casters[0].abl:"";
-  return {enc:enc,checks:checks,level:level,pb:pb,exh:exh,ac:ac,speed:speed,init:init,hpMax:hpMax,hpCur:hpCur,hpTemp:hpTemp,skills:skills,saves:saves,casters:casters,otherDcs:otherDcs,spellAbl:spellAbl,
+  return {enc:enc,checks:checks,level:level,pb:pb,exh:exh,ac:ac,speed:speed,init:init,hpMax:hpMax,hpMaxRed:hpRed,hpBase:hpBase,hpCur:hpCur,hpTemp:hpTemp,skills:skills,saves:saves,casters:casters,otherDcs:otherDcs,spellAbl:spellAbl,
     passP:10+byName("Perception").v+(c.percAdv?5:0),passI:10+byName("Insight").v+(c.insAdv?5:0),passV:10+byName("Investigation").v+(c.invAdv?5:0),
     mods:PS_ABL.map(function(a){return {a:a,score:PS.getTotal(c,a),m:mod(a)};}),
     weapons:(c.wpn||[]).map(function(w){
@@ -7462,10 +7496,10 @@ function PlayerSheetPanel({c,upd,onClose}){
             {featCount===0&&<div style={psMeta}>None.</div>}
             {feats.map(function(g){return (g[1]||[]).length>0&&<div key={g[0]} style={{marginBottom:6}}>
               <div style={Object.assign({},lbl,{marginBottom:2})}>{g[0]}</div>
-              {g[1].map(function(f,i){return <PsToggleRow key={i}
+              {g[1].map(function(f,i){var isSub=!!(f&&f.par&&g[1].some(function(p){return p&&p.id===f.par;}));return <div key={i} style={isSub?{marginLeft:14,borderLeft:"2px solid rgba(201,150,42,0.4)",paddingLeft:6}:null}><PsToggleRow
                 head={<span style={psName}>{f.nm||"—"}{f.lv?psTag("Lv "+f.lv,"201,150,42"):null}</span>}
                 sub={<PsLimits limits={f.limited?f.limits:null}/>}
-                body={(f.ds||f.src||f.rc)?<div>{f.src&&<div style={psMeta}>{typeof f.src==="string"?f.src:""}</div>}<PsDesc text={f.ds}/></div>:null}/>;})}
+                body={(f.ds||f.src||f.rc)?<div>{f.src&&<div style={psMeta}>{typeof f.src==="string"?f.src:""}</div>}<PsDesc text={f.ds}/></div>:null}/></div>;})}
             </div>;})}
           </PsSection>
           {expl.length>0&&<PsSection id="exploits" label="Exploits" count={expl.length} open={open} setOpen={setOpen}>
@@ -7552,6 +7586,21 @@ async function dmCalFlush(){
   _dmCalBusy=false;
 }
 setInterval(dmCalFlush,2000);
+// ── DM → players: the encounter (started / ended, round, and whose turn it is) ──
+// Written to rooms/<room>/dm/combat. Sheets follow it: start, next round, "new turn" when it is their turn, end encounter on reset/end.
+var _dmCbWant="",_dmCbSent="",_dmCbBusy=false;
+function dmCombatSet(combat){
+  try{var cs=(combat&&combat.combatants)||[],cur=cs.find(function(x){return x.id===combat.turnId;});
+    _dmCbWant=JSON.stringify({on:!!(combat&&combat.started),round:(combat&&combat.round)||1,turn:(combat&&combat.started&&cur&&cur.syncId)||""});}catch(e){}
+}
+async function dmCombatFlush(){
+  var cfg=syncLoad();if(!cfg.on||!cfg.url||!cfg.room||!_dmCbWant||_dmCbBusy)return;
+  var key=cfg.url+"|"+cfg.room+"|"+_dmCbWant;if(key===_dmCbSent)return;
+  _dmCbBusy=true;
+  try{var o=JSON.parse(_dmCbWant);o.v=Date.now();var r=await fetch(syncBase(cfg)+"/dm/combat.json",{method:"PUT",body:JSON.stringify(o)});if(r.ok)_dmCbSent=key;}catch(e){}
+  _dmCbBusy=false;
+}
+setInterval(dmCombatFlush,1500);
 // ── DM → players: NPCs, locations, lore, organisations and other notes ticked "Share" (basic info = title and role/region; all info adds the notes; NPC disposition is never sent) ──
 var _DM_SHARE_KEYS=["npc","locations","lore","factions","nt3"];
 var _dmShWant="",_dmShSent="",_dmShBusy=false;
@@ -7643,7 +7692,7 @@ function DmHpPending({c}){
   return <span title="HP change sent, waiting for the player's sheet to confirm" style={{fontSize:11,color:"#c9a02a",marginLeft:2}}>⏳</span>;
 }
 function dmHpQueue(pid,op){
-  if(!pid||!op||(!op.n&&op.k!=="temp"&&op.k!=="insp"))return;
+  if(!pid||!op||(!op.n&&op.k!=="temp"&&op.k!=="insp"&&op.k!=="maxred"))return;
   var q=dmHpOutLoad();q.push({id:uid(),pid:pid,k:op.k,n:op.n,t:Date.now()});dmHpOutSave(q);dmHpFlush();
 }
 // Damage / heal buttons: send the amount, so the sheet applies its own temp-HP rules.
@@ -7686,6 +7735,56 @@ function psSyncPatch(c,snap,updated){
 async function syncGet(url){
   try{var r=await fetch(url+(url.indexOf("?")<0?"?":"&")+"_="+Date.now()+Math.floor(Math.random()*1000),{cache:"no-store"});if(r.ok)return r;}catch(e){}
   return fetch(url,{cache:"no-store"});
+}
+
+// Conditions and concentration shared with the players' sheets: one record per effect under dm/fx/<player>/<id>.
+// The DM screen counts the rounds down; a removal on either side travels as a tombstone.
+function dmFxSlug(n){return "c_"+String(n||"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");}
+function dmFxSig(x){return x?String(x.n||"").toLowerCase()+"|"+(x.r==null?"":x.r):"gone";}
+var _dmFxBusy=false;
+async function dmFxSync(cfg,getComb,setCombat){
+  if(_dmFxBusy)return;_dmFxBusy=true;
+  try{
+    var b=syncBase(cfg),r=await syncGet(b+"/dm/fx.json");if(!r.ok)return;
+    var all=(await r.json())||{},now=Date.now(),res={},dels=[];
+    var list=(getComb().combatants||[]).filter(function(c){return c.type==="pc"&&c.syncId;});
+    for(var i=0;i<list.length;i++){
+      var c=list[i],R=all[c.syncId]||{},L={};
+      (c.conditions||[]).forEach(function(x){L[dmFxSlug(x.name)]={n:x.name,k:"c",r:x.timer==null?null:x.timer};});
+      var kc=(c.spells||[]).filter(function(x){return x.k;})[0];if(kc)L.conc={n:kc.name,k:"k",r:kc.timer==null?null:kc.timer};
+      var last=c.fxl||{},nl=Object.assign({},last),apply=[],pushes=[],ids={};
+      Object.keys(L).concat(Object.keys(R)).concat(Object.keys(last)).forEach(function(k){ids[k]=1;});
+      Object.keys(ids).forEach(function(id){
+        var rr=R[id],lo=L[id],ro=(rr&&!rr.g)?rr:null,ls=dmFxSig(lo),rs=dmFxSig(ro),lt=last[id]?last[id].s:undefined;
+        if(ls===rs){if(ls==="gone"){delete nl[id];if(rr&&rr.g&&now-(rr.v||0)>60000)dels.push(c.syncId+"/"+id);}else nl[id]={s:ls,n:lo.n};return;}
+        var act;if(lt===undefined)act=lo?"push":"apply";else if(ls===lt)act="apply";else act="push"; // the DM wins when both changed
+        if(act==="push")pushes.push({id:id,lo:lo,n:lo?lo.n:(last[id]&&last[id].n)||"",k:lo?lo.k:(id==="conc"?"k":"c")});
+        else apply.push({id:id,ro:ro,lo:lo});
+      });
+      var oks=await Promise.all(pushes.map(function(p){
+        var body=p.lo?{n:p.lo.n,k:p.lo.k,r:p.lo.r,by:"d",v:now}:{n:p.n,k:p.k,g:1,by:"d",v:now};
+        return fetch(b+"/dm/fx/"+encodeURIComponent(c.syncId)+"/"+p.id+".json",{method:"PUT",body:JSON.stringify(body)}).then(function(x){return x.ok;}).catch(function(){return false;});}));
+      pushes.forEach(function(p,j){if(oks[j])nl[p.id]={s:p.lo?dmFxSig(p.lo):"gone",n:p.n};});
+      apply.forEach(function(a){nl[a.id]=a.ro?{s:dmFxSig(a.ro),n:a.ro.n}:{s:"gone",n:(a.lo&&a.lo.n)||""};});
+      if(apply.length||JSON.stringify(nl)!==JSON.stringify(last))res[c.id]={apply:apply,nl:nl};
+    }
+    dels.forEach(function(d){fetch(b+"/dm/fx/"+d.split("/")[0]+"/"+d.split("/")[1]+".json",{method:"DELETE"}).catch(function(){});});
+    if(Object.keys(res).length)setCombat(function(p){return Object.assign({},p,{combatants:(p.combatants||[]).map(function(c){
+      var h=res[c.id];if(!h)return c;
+      var cs=(c.conditions||[]).slice(),sp=(c.spells||[]).slice();
+      h.apply.forEach(function(a){
+        if(a.id==="conc"){
+          sp=sp.filter(function(x){return !x.k;});
+          if(a.ro)sp.push({id:uid(),name:a.ro.n,timer:a.ro.r==null?null:a.ro.r,k:true});
+        }else{
+          cs=cs.filter(function(x){return dmFxSlug(x.name)!==a.id;});
+          if(a.ro)cs.push({id:uid(),name:a.ro.n,timer:a.ro.r==null?null:a.ro.r});
+        }
+      });
+      return Object.assign({},c,{conditions:cs,spells:sp,fxl:h.nl});
+    })});});
+  }catch(e){}
+  _dmFxBusy=false;
 }
 function SyncButton({combat,setCombat}){
   const [cfg,setCfg]=useState(syncLoad);
@@ -7733,6 +7832,7 @@ function SyncButton({combat,setCombat}){
         }
       }catch(e){}
       await dmHpAckCheck();
+      await dmFxSync(c,function(){return comb.current;},setCombat);
       var list=(comb.current.combatants||[]).slice();
       for(var i=0;i<list.length;i++){
         var x=list[i],m=x.syncId&&meta[x.syncId];
@@ -8014,7 +8114,7 @@ function App(){
     }catch(e){if(e&&(e.name==="AbortError"||e.name==="NotAllowedError"))return;}
     // Fallback: classic download
     try{var u=URL.createObjectURL(blob);var el=document.createElement("a");el.href=u;el.download=fileName;document.body.appendChild(el);el.click();document.body.removeChild(el);setTimeout(function(){URL.revokeObjectURL(u);},1000);flashSave("Downloaded");}
-    catch(err){alert("Save failed: "+err.message);}
+    catch(err){(window.__say||alert)("Save failed: "+err.message);}
   };
   const doSaveAs=function(){fileHandle.current=null;doSave();};
   const doImport=function(ev){var f=ev.target.files&&ev.target.files[0];if(!f)return;var rd=new FileReader();rd.onload=function(){try{var d=JSON.parse(rd.result);window.__confirm("Load this file? It will replace your current combat and notes.",function(){if(d.combat)setCombat(d.combat);if(d.notes&&typeof d.notes==="object"){var n=d.notes;NOTE_KEYS.forEach(function(k){if(!Array.isArray(n[k]))n[k]=[];});setNotes(n);}},"Load");}catch(e){alert("Invalid JSON file: "+e.message);}};rd.readAsText(f);ev.target.value="";};
@@ -8028,7 +8128,7 @@ function App(){
     <div style={{maxWidth:980,margin:"0 auto"}}>
       <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:18,flexWrap:"wrap"}}>
         <div style={{flex:1,display:"flex",alignItems:"baseline",gap:8}}><span style={{fontFamily:"'Cinzel Decorative',cursive",fontSize:18,color:GOLDL,letterSpacing:1}}>Dungeon Master Screen</span></div>
-        <div style={{display:"flex",gap:6,alignItems:"center",paddingRight:10,marginRight:2,borderRight:"1px solid rgba(201,150,42,.2)"}}>
+        <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap",maxWidth:"100%",paddingRight:10,marginRight:2,borderRight:"1px solid rgba(201,150,42,.2)"}}>
           <span style={{fontFamily:"'Cinzel',serif",fontSize:8,letterSpacing:1.5,textTransform:"uppercase",color:"rgba(232,213,176,0.78)"}}>Reference</span>
           <div onClick={function(){setRefOpen("wpn");}} style={btn("201,74,42")} title="Weapons & Armor reference (PHB 2024)">⚔ Weapons &amp; Armor</div>
           <div onClick={function(){setRefOpen("tool");}} style={btn("201,150,42")} title="Tool reference">⚒ Tools</div>
@@ -8063,7 +8163,7 @@ function App(){
         <span style={{fontFamily:"'Cinzel',serif",fontSize:14,color:"#c8affa",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{addMsg.name} added to combat</span>
       </div>
     </div>}
-    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.48.0</div>
+    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.53.0</div>
     {confirmState.open&&<ConfirmModal message={confirmState.message} confirmLabel={confirmState.confirmLabel} onYes={function(){if(confirmState.onConfirm)confirmState.onConfirm();setConfirmState({open:false,message:"",onConfirm:null});}} onNo={function(){setConfirmState({open:false,message:"",onConfirm:null});}}/>}
     <input type="file" accept="application/json,.json" ref={fileRef} style={{display:"none"}} onChange={doImport}/>
   </div>;
@@ -8077,4 +8177,141 @@ if('serviceWorker' in navigator){
   });
 }
 </script>
+<script>
+/* Own UI instead of the browser's: choice lists, suggestion lists and notices. */
+(function(){
+  if(window.__uiNative)return;window.__uiNative=1;
+  var Z=2147483000,pop=null,popFor=null,items=[],act=-1,kind="";
+  function th(){
+    var rs=getComputedStyle(document.documentElement),bs=getComputedStyle(document.body);
+    var paper=(rs.getPropertyValue("--paper")||"").trim(),ink=(rs.getPropertyValue("--ink")||"").trim();
+    var bg=paper||bs.backgroundColor;if(!bg||/rgba\(0, 0, 0, 0\)|transparent/.test(bg))bg="#fff";
+    return {bg:bg,fg:ink||bs.color||"#000",font:bs.fontFamily};
+  }
+  function close(){
+    if(pop){pop.remove();}pop=null;popFor=null;items=[];act=-1;kind="";
+    document.removeEventListener("keydown",key,true);document.removeEventListener("mousedown",outside,true);
+    window.removeEventListener("resize",close);document.removeEventListener("scroll",scr,true);
+  }
+  function scr(e){if(pop&&!pop.contains(e.target))close();}
+  function outside(e){if(pop&&!pop.contains(e.target)&&e.target!==popFor)close();}
+  function hi(i){
+    act=i;items.forEach(function(it,j){it.el.style.background=j===i?"rgba(128,128,128,.28)":(it.sel?"rgba(128,128,128,.14)":"transparent");});
+    if(items[i])items[i].el.scrollIntoView({block:"nearest"});
+  }
+  function key(e){
+    if(!pop)return;
+    if(e.key==="Escape"){e.preventDefault();e.stopPropagation();var f=popFor;close();if(f&&f.focus&&kind==="s")f.focus();return;}
+    if(kind==="d"&&e.target!==popFor)return; // suggestions: the typing field keeps its keys
+    if(e.key==="ArrowDown"){e.preventDefault();hi(Math.min(items.length-1,act+1));}
+    else if(e.key==="ArrowUp"){e.preventDefault();hi(Math.max(0,act-1));}
+    else if(e.key==="Enter"||(e.key===" "&&kind==="s")){if(act>=0&&items[act]){e.preventDefault();e.stopPropagation();items[act].pick();}}
+    else if(e.key==="Tab"){close();}
+  }
+  function place(anchor,box){
+    var r=anchor.getBoundingClientRect(),vw=window.innerWidth,vh=window.innerHeight;
+    box.style.minWidth=Math.max(r.width,150)+"px";box.style.maxWidth=Math.min(vw-16,420)+"px";
+    document.body.appendChild(box);
+    var bw=box.offsetWidth,bh=box.offsetHeight,below=vh-r.bottom-8,above=r.top-8;
+    var h=Math.min(bh,Math.round(vh*0.6));
+    var up=below<Math.min(h,200)&&above>below;
+    var maxH=Math.max(120,Math.min(Math.round(vh*0.6),up?above:below));
+    box.style.maxHeight=maxH+"px";
+    var hh=Math.min(bh,maxH);
+    box.style.left=Math.max(8,Math.min(r.left,vw-bw-8))+"px";
+    box.style.top=(up?Math.max(8,r.top-hh-4):Math.min(vh-hh-8,r.bottom+4))+"px";
+  }
+  function mkBox(){
+    var t=th(),b=document.createElement("div");b.setAttribute("role","listbox");b.setAttribute("data-play","1");
+    b.style.cssText="position:fixed;z-index:"+Z+";overflow:auto;box-sizing:border-box;background:"+t.bg+";color:"+t.fg+";border:1.5px solid "+t.fg+";border-radius:6px;box-shadow:0 8px 28px rgba(0,0,0,.38);font-family:"+t.font+";font-size:15px;padding:3px;-webkit-overflow-scrolling:touch";
+    b.addEventListener("mousedown",function(e){e.preventDefault();});
+    return b;
+  }
+  function row(box,label,opts){
+    var d=document.createElement("div");d.setAttribute("role","option");
+    d.style.cssText="padding:9px 12px;min-height:22px;border-radius:4px;cursor:pointer;white-space:normal;"+(opts.dis?"opacity:.4;cursor:default;":"")+(opts.sel?"font-weight:700;":"");
+    if(opts.sel)d.style.background="rgba(128,128,128,.14)";
+    d.textContent=label===""?" ":label;
+    if(!opts.dis){
+      d.addEventListener("mouseenter",function(){hi(items.findIndex(function(x){return x.el===d;}));});
+      d.addEventListener("click",function(e){e.preventDefault();e.stopPropagation();opts.pick();});
+      items.push({el:d,pick:opts.pick,sel:opts.sel});
+    }
+    box.appendChild(d);return d;
+  }
+  /* ---- choice lists replacing <select> ---- */
+  function setVal(el,proto,v){
+    var set=Object.getOwnPropertyDescriptor(proto,"value").set;set.call(el,v);
+    el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
+  }
+  function openSel(sel){
+    if(sel.disabled)return;var again=popFor===sel;close();if(again)return;
+    kind="s";popFor=sel;var box=mkBox();pop=box;
+    Array.prototype.forEach.call(sel.children,function(ch){
+      var add=function(o){row(box,o.textContent,{sel:o.value===sel.value&&o.selected,dis:o.disabled,pick:function(){var f=sel;close();setVal(f,HTMLSelectElement.prototype,o.value);}});};
+      if(ch.tagName==="OPTGROUP"){var g=document.createElement("div");g.textContent=ch.label;g.style.cssText="padding:6px 12px 2px;font-size:11px;letter-spacing:.06em;opacity:.65;text-transform:uppercase";box.appendChild(g);Array.prototype.forEach.call(ch.children,add);}
+      else if(ch.tagName==="OPTION")add(ch);
+    });
+    place(sel,box);
+    var si=items.findIndex(function(x){return x.sel;});hi(si>=0?si:0);
+    document.addEventListener("keydown",key,true);document.addEventListener("mousedown",outside,true);
+    window.addEventListener("resize",close);document.addEventListener("scroll",scr,true);
+  }
+  document.addEventListener("mousedown",function(e){
+    var s=e.target&&e.target.closest&&e.target.closest("select");
+    if(s&&!s.multiple&&!s.hasAttribute("data-native")){e.preventDefault();s.focus();openSel(s);}
+  },true);
+  document.addEventListener("click",function(e){
+    var s=e.target&&e.target.closest&&e.target.closest("select");
+    if(s&&!s.multiple&&!s.hasAttribute("data-native")){e.preventDefault();}
+  },true);
+  document.addEventListener("keydown",function(e){
+    if(pop)return;var s=e.target;
+    if(s&&s.tagName==="SELECT"&&!s.multiple&&!s.hasAttribute("data-native")&&(e.key===" "||e.key==="Enter"||(e.altKey&&e.key==="ArrowDown")||e.key==="F4")){e.preventDefault();openSel(s);}
+  },true);
+  /* ---- suggestion lists replacing <datalist> ---- */
+  function dlOpts(inp){
+    var dl=document.getElementById(inp.getAttribute("data-dl"));if(!dl)return [];
+    var q=(inp.value||"").toLowerCase().trim();
+    return Array.prototype.map.call(dl.options,function(o){return {v:o.value,l:o.label&&o.label!==o.value?o.label:""};})
+      .filter(function(o){return !q||(o.v+" "+o.l).toLowerCase().indexOf(q)>=0;}).filter(function(o){return o.v.toLowerCase()!==q;}).slice(0,60);
+  }
+  function openDl(inp){
+    var list=dlOpts(inp);
+    if(popFor===inp&&kind==="d"){var f=pop;pop=null;if(f)f.remove();items=[];act=-1;}else{close();}
+    if(!list.length){close();return;}
+    kind="d";popFor=inp;var box=mkBox();box.style.maxHeight="240px";pop=box;
+    list.forEach(function(o){row(box,o.v+(o.l?"  ("+o.l+")":""),{pick:function(){var f=inp;close();setVal(f,HTMLInputElement.prototype,o.v);f.focus();}});});
+    place(inp,box);
+    document.addEventListener("keydown",key,true);document.addEventListener("mousedown",outside,true);
+    window.addEventListener("resize",close);document.addEventListener("scroll",scr,true);
+  }
+  function sweep(){
+    var a=document.querySelectorAll("input[list]");
+    for(var i=0;i<a.length;i++){a[i].setAttribute("data-dl",a[i].getAttribute("list"));a[i].removeAttribute("list");}
+  }
+  function onFocusInp(e){var t=e.target;if(t&&t.tagName==="INPUT"&&t.hasAttribute("data-dl"))openDl(t);}
+  document.addEventListener("focusin",onFocusInp,true);
+  document.addEventListener("input",onFocusInp,true);
+  document.addEventListener("click",function(e){var t=e.target;if(t&&t.tagName==="INPUT"&&t.hasAttribute("data-dl")&&popFor!==t)openDl(t);},true);
+  var q=false;
+  new MutationObserver(function(){if(q)return;q=true;requestAnimationFrame(function(){q=false;sweep();});}).observe(document.documentElement,{childList:true,subtree:true});
+  sweep();
+  /* ---- notices replacing alert() ---- */
+  window.__say=function(msg){
+    var t=th(),w=document.createElement("div");w.setAttribute("data-play","1");
+    w.style.cssText="position:fixed;left:0;top:0;right:0;bottom:0;z-index:"+(Z+1)+";background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box";
+    var b=document.createElement("div");b.setAttribute("role","alertdialog");
+    b.style.cssText="background:"+t.bg+";color:"+t.fg+";border:2px solid "+t.fg+";border-radius:8px;max-width:min(440px,100%);max-height:90vh;overflow:auto;padding:16px;box-sizing:border-box;font-family:"+t.font+";font-size:15px;box-shadow:0 10px 36px rgba(0,0,0,.45)";
+    var p=document.createElement("div");p.style.cssText="white-space:pre-wrap;margin-bottom:14px";p.textContent=String(msg);
+    var ok=document.createElement("button");ok.type="button";ok.textContent="OK";
+    ok.style.cssText="display:block;margin-left:auto;font:inherit;font-weight:700;padding:7px 22px;border-radius:5px;border:1.5px solid "+t.fg+";background:transparent;color:inherit;cursor:pointer";
+    var done=function(){w.remove();document.removeEventListener("keydown",kd,true);};
+    var kd=function(e){if(e.key==="Escape"||e.key==="Enter"){e.preventDefault();done();}};
+    ok.addEventListener("click",done);document.addEventListener("keydown",kd,true);
+    b.appendChild(p);b.appendChild(ok);w.appendChild(b);document.body.appendChild(w);ok.focus();
+  };
+})();
+</script>
+
 </body></html>
