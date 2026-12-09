@@ -7616,7 +7616,7 @@ function dmShareSet(notes){
     if(cfg.s)o.sb=x[cfg.s]||"";
     if(x.sd)o.ds=x[cfg.b]||"";
     items[x.sid]=o;});});
-    ((notes&&notes.customSections)||[]).forEach(function(cs){if(!cs||!cs.sy)return;items["sec:"+cs.id]={k:"csec",cid:cs.id,cn:cs.name||"Section",ti:cs.name||""};(cs.items||[]).forEach(function(x){
+    ((notes&&notes.customSections)||[]).forEach(function(cs){if(!cs||!cs.sy)return;items["sec:"+String(cs.id).replace(/[.$#\[\]\/]/g,"_")]={k:"csec",cid:cs.id,cn:cs.name||"Section",ti:cs.name||""};(cs.items||[]).forEach(function(x){
       if(!x||!x.sy||!x.sid)return;
       var o={k:"cs",cid:cs.id,cn:cs.name||"Section",ti:x.ti||""};
       if(x.sd)o.ds=x.tx||"";
@@ -8173,7 +8173,7 @@ function App(){
         <span style={{fontFamily:"'Cinzel',serif",fontSize:14,color:"#c8affa",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{addMsg.name} added to combat</span>
       </div>
     </div>}
-    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.58.0</div>
+    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.59.0</div>
     {confirmState.open&&<ConfirmModal message={confirmState.message} confirmLabel={confirmState.confirmLabel} onYes={function(){if(confirmState.onConfirm)confirmState.onConfirm();setConfirmState({open:false,message:"",onConfirm:null});}} onNo={function(){setConfirmState({open:false,message:"",onConfirm:null});}}/>}
     <input type="file" accept="application/json,.json" ref={fileRef} style={{display:"none"}} onChange={doImport}/>
   </div>;
