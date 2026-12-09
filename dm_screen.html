@@ -6104,7 +6104,7 @@ var _JCFG={
   nt3:{share:"t",icon:"note",color:"rgba(130,230,225,0.85)",t:"ti",tp:"Title or topic...",s:"ty",sp:"Type (monster, item, place...)",b:"tx",bp:"Notes... (markdown supported)",single:"note",addLabel:"+ Add Note",empty:"No notes yet."},
   ev:{icon:"cal",color:"rgba(140,225,160,0.88)",t:"ti",tp:"Event title...",b:"tx",bp:"What happened... (markdown supported)",single:"event",ev:true,timeline:true,addLabel:"+ Add Event",empty:"No events yet. Log what happened and when; sessions with an in-world date appear here too.",
     cmp:function(a,b){var K=window.__cal?window.__cal.key:null,ka=K?K(a.it):0,kb=K?K(b.it):0;if(ka!==kb){if(ka===Infinity)return 1;if(kb===Infinity)return -1;return ka>kb?-1:1;}return b.i-a.i;}},
-  cs:{share:"c",icon:"note",color:"rgba(200,175,250,0.89)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"entry",addLabel:"+ Add Entry",empty:"Nothing here yet."}
+  cs:{icon:"note",color:"rgba(200,175,250,0.89)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"entry",addLabel:"+ Add Entry",empty:"Nothing here yet."}
 };
 // Jot a line into the newest session without opening anything.
 function SessionQuickNote({items,onAppend}){
@@ -6412,7 +6412,7 @@ function Page4({c,s}){
   };
   // Custom user-defined sections — each {id, name, items:[{ti,tx,showDesc}]}
   const csList=c.customSections||[];
-  const csUpd=(id,fn)=>s("customSections",(c.customSections||[]).map(cs=>cs.id===id?fn(cs):cs));
+  const csUpd=(id,fn)=>s("customSections",prev=>(prev||[]).map(cs=>cs.id===id?fn(cs):cs));
   const csItemUI=(id,i,f,v)=>csUpd(id,cs=>({...cs,items:cs.items.map((it,j)=>j===i?{...it,[f]:v}:it)}));
   const csItemDel=(id,i)=>csUpd(id,cs=>({...cs,items:cs.items.filter((_,j)=>j!==i)}));
   const csItemAdd=(id)=>csUpd(id,cs=>({...cs,items:[...(cs.items||[]),{ti:"",tx:""}]}));
@@ -6506,7 +6506,12 @@ function Page4({c,s}){
             <button onClick={()=>window.__confirm("Delete the whole \""+(cs.name||"Untitled")+"\" section and all its notes?",()=>csDelete(cs.id))} title="Delete this section"
               style={{cursor:"pointer",fontFamily:"'Cinzel',serif",fontSize:8,letterSpacing:1,textTransform:"uppercase",color:"rgba(255,165,145,0.93)",background:"transparent",border:"1px solid rgba(201,74,42,.3)",padding:"2px 7px",borderRadius:2,flexShrink:0}}>Delete</button>
           </div>
-          <JournalSection cfg={_JCFG.cs} listKey={"cs"+cs.id} items={items} pred={function(it){return jPred(it);}}
+          <div role="group" aria-label="Share this section with players" style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",marginTop:-6,marginBottom:10}}>
+            <span style={{fontFamily:"'Cinzel',serif",fontSize:9,letterSpacing:1.5,textTransform:"uppercase",color:"rgba(200,175,250,0.97)"}}>Share section with players</span>
+            {[[false,"Not shared"],[true,"Shared"]].map(function(o){var a=!!cs.sy===o[0];return <button key={String(o[0])} type="button" aria-pressed={a} onClick={function(){csUpd(cs.id,function(x){return {...x,sy:o[0]};});}} style={{cursor:"pointer",fontFamily:"'Cinzel',serif",fontSize:9,letterSpacing:1,textTransform:"uppercase",padding:"4px 10px",borderRadius:9,background:a?"rgba(74,156,92,.18)":"rgba(0,0,0,.2)",border:"1px solid "+(a?"rgba(74,156,92,.6)":"rgba(201,150,42,.2)"),color:a?"#7cc98a":"rgba(235,195,100,0.84)"}}>{o[1]}</button>;})}
+            <span style={{fontFamily:"'EB Garamond',serif",fontSize:12,fontStyle:"italic",color:"rgba(232,213,176,0.81)"}}>{cs.sy?"Players get this section. Choose below which notes they see.":"Players do not see this section."}</span>
+          </div>
+          <JournalSection cfg={cs.sy?Object.assign({},_JCFG.cs,{share:"c"}):_JCFG.cs} listKey={"cs"+cs.id} items={items} pred={function(it){return jPred(it);}}
             onUpd={(i,f,v)=>csItemUI(cs.id,i,f,v)} onDel={(i)=>csItemDel(cs.id,i)} onToggle={(i)=>csItemToggle(cs.id,i)}
             onAdd={function(){csItemAdd(cs.id);}} />
         </div>;
@@ -7611,7 +7616,7 @@ function dmShareSet(notes){
     if(cfg.s)o.sb=x[cfg.s]||"";
     if(x.sd)o.ds=x[cfg.b]||"";
     items[x.sid]=o;});});
-    ((notes&&notes.customSections)||[]).forEach(function(cs){(cs.items||[]).forEach(function(x){
+    ((notes&&notes.customSections)||[]).forEach(function(cs){if(!cs||!cs.sy)return;items["sec:"+cs.id]={k:"csec",cid:cs.id,cn:cs.name||"Section",ti:cs.name||""};(cs.items||[]).forEach(function(x){
       if(!x||!x.sy||!x.sid)return;
       var o={k:"cs",cid:cs.id,cn:cs.name||"Section",ti:x.ti||""};
       if(x.sd)o.ds=x.tx||"";
@@ -8041,7 +8046,7 @@ function App(){
   const [notes,setNotes]=useState({npc:[],locations:[],lore:[],factions:[],nt1:[],nt3:[],customSections:[]});
   useEffect(function(){dmCalSet(notes);},[notes.cal]);
   useEffect(function(){dmSessSet(notes);},[notes.nt1]);
-  useEffect(function(){dmShareSet(notes);},[notes.npc,notes.locations,notes.lore,notes.factions,notes.nt3]);
+  useEffect(function(){dmShareSet(notes);},[notes.npc,notes.locations,notes.lore,notes.factions,notes.nt3,notes.customSections]);
   useEffect(function(){dmEvSet(notes);},[notes.calEvents]);
   const [combat,setCombat]=useState({round:1,turnId:null,started:false,combatants:[]});
   const [lightbox,setLightbox]=useState(null);
@@ -8168,7 +8173,7 @@ function App(){
         <span style={{fontFamily:"'Cinzel',serif",fontSize:14,color:"#c8affa",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{addMsg.name} added to combat</span>
       </div>
     </div>}
-    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.57.0</div>
+    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.58.0</div>
     {confirmState.open&&<ConfirmModal message={confirmState.message} confirmLabel={confirmState.confirmLabel} onYes={function(){if(confirmState.onConfirm)confirmState.onConfirm();setConfirmState({open:false,message:"",onConfirm:null});}} onNo={function(){setConfirmState({open:false,message:"",onConfirm:null});}}/>}
     <input type="file" accept="application/json,.json" ref={fileRef} style={{display:"none"}} onChange={doImport}/>
   </div>;
