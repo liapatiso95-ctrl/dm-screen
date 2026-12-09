@@ -402,7 +402,7 @@ function MdField({value,onChange,placeholder,style,className,mentions,ro}){
   var pick=function(n){
     var el=ref.current;if(!el||!mq) return;
     var v=el.value,caret=el.selectionStart;
-    var ins="@"+(/[^A-Za-z0-9'’\-]/.test(n.name)?"["+n.name+"]":n.name)+" ";
+    var ins="@["+n.name+"]("+n.name+") ";
     var nv=v.slice(0,mq.start)+ins+v.slice(caret);
     onChange({target:{value:nv}});setMq(null);
     var pos=mq.start+ins.length;
@@ -6101,7 +6101,7 @@ var _JCFG={
   lore:{share:"o",icon:"book",color:"rgba(235,195,100,0.88)",t:"ti",tp:"Title or subject...",b:"tx",bp:"Lore, history, world details... (markdown supported)",single:"lore entry",addLabel:"+ Add Lore",empty:"No lore yet. Keep the history and secrets you uncover."},
   factions:{share:"g",icon:"shield",color:"rgba(255,165,145,0.91)",t:"nm",tp:"Faction name...",s:"rl",sp:"Relation / Rank...",b:"nt",bp:"Notes... (markdown supported)",single:"faction",addLabel:"+ Add Faction",empty:"No organisations yet. Track the guilds, orders and factions you meet."},
   nt1:{share:"s",icon:"quill",color:"rgba(200,175,250,0.91)",t:"ti",tp:"Session title...",b:"tx",bp:"What happened this session... (markdown supported)",single:"session",session:true,addLabel:"+ Add Session",empty:"No sessions yet. Add one to start your campaign log."},
-  nt3:{share:"t",icon:"note",color:"rgba(130,230,225,0.85)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"note",addLabel:"+ Add Note",empty:"No notes yet."},
+  nt3:{share:"t",icon:"note",color:"rgba(130,230,225,0.85)",t:"ti",tp:"Title or topic...",s:"ty",sp:"Type (monster, item, place...)",b:"tx",bp:"Notes... (markdown supported)",single:"note",addLabel:"+ Add Note",empty:"No notes yet."},
   ev:{icon:"cal",color:"rgba(140,225,160,0.88)",t:"ti",tp:"Event title...",b:"tx",bp:"What happened... (markdown supported)",single:"event",ev:true,timeline:true,addLabel:"+ Add Event",empty:"No events yet. Log what happened and when; sessions with an in-world date appear here too.",
     cmp:function(a,b){var K=window.__cal?window.__cal.key:null,ka=K?K(a.it):0,kb=K?K(b.it):0;if(ka!==kb){if(ka===Infinity)return 1;if(kb===Infinity)return -1;return ka>kb?-1:1;}return b.i-a.i;}},
   cs:{icon:"note",color:"rgba(200,175,250,0.89)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"entry",addLabel:"+ Add Entry",empty:"Nothing here yet."}
@@ -8163,7 +8163,7 @@ function App(){
         <span style={{fontFamily:"'Cinzel',serif",fontSize:14,color:"#c8affa",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{addMsg.name} added to combat</span>
       </div>
     </div>}
-    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.53.0</div>
+    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.55.0</div>
     {confirmState.open&&<ConfirmModal message={confirmState.message} confirmLabel={confirmState.confirmLabel} onYes={function(){if(confirmState.onConfirm)confirmState.onConfirm();setConfirmState({open:false,message:"",onConfirm:null});}} onNo={function(){setConfirmState({open:false,message:"",onConfirm:null});}}/>}
     <input type="file" accept="application/json,.json" ref={fileRef} style={{display:"none"}} onChange={doImport}/>
   </div>;
