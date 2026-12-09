@@ -6104,7 +6104,7 @@ var _JCFG={
   nt3:{share:"t",icon:"note",color:"rgba(130,230,225,0.85)",t:"ti",tp:"Title or topic...",s:"ty",sp:"Type (monster, item, place...)",b:"tx",bp:"Notes... (markdown supported)",single:"note",addLabel:"+ Add Note",empty:"No notes yet."},
   ev:{icon:"cal",color:"rgba(140,225,160,0.88)",t:"ti",tp:"Event title...",b:"tx",bp:"What happened... (markdown supported)",single:"event",ev:true,timeline:true,addLabel:"+ Add Event",empty:"No events yet. Log what happened and when; sessions with an in-world date appear here too.",
     cmp:function(a,b){var K=window.__cal?window.__cal.key:null,ka=K?K(a.it):0,kb=K?K(b.it):0;if(ka!==kb){if(ka===Infinity)return 1;if(kb===Infinity)return -1;return ka>kb?-1:1;}return b.i-a.i;}},
-  cs:{icon:"note",color:"rgba(200,175,250,0.89)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"entry",addLabel:"+ Add Entry",empty:"Nothing here yet."}
+  cs:{share:"c",icon:"note",color:"rgba(200,175,250,0.89)",t:"ti",tp:"Title or topic...",b:"tx",bp:"Notes... (markdown supported)",single:"entry",addLabel:"+ Add Entry",empty:"Nothing here yet."}
 };
 // Jot a line into the newest session without opening anything.
 function SessionQuickNote({items,onAppend}){
@@ -6221,7 +6221,7 @@ function CalSessionFields({it,onUpd}){
 // A session note shown in the calendar timeline (it has an in-world start and/or end date); click to open it.
 function CalSessionRow({it,i,n}){
   var cal=window.__cal,sn=String(it.sn==null?"":it.sn).trim(),title=(it.ti||"").trim(),col="rgba(123,79,207,.6)";
-  return <div className="jc" onClick={function(){if(window.__jnGo)window.__jnGo({sec:"nt1",i:i,lk:"nt1"});}} title="Open this session note" style={{borderLeft:"3px solid "+col,cursor:"pointer"}}>
+  return <div className="jc" onClick={function(){var rf={sec:"nt1",i:i,lk:"nt1",label:"Session"};if(window.__jnPeek)window.__jnPeek(rf,it);else if(window.__jnGo)window.__jnGo(rf);}} title="Open this session note" style={{borderLeft:"3px solid "+col,cursor:"pointer"}}>
     <div style={{display:"flex",alignItems:"center",gap:10}}>
       <div style={{width:32,height:32,borderRadius:"50%",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",background:"radial-gradient(circle at 35% 30%, rgba(123,79,207,.33), rgba(0,0,0,.35))",border:"1px solid rgba(123,79,207,.55)",color:"rgba(200,175,250,0.98)"}}><JIcon name="quill" size={16} /></div>
       <div style={{flex:1,minWidth:0}}>
@@ -7611,6 +7611,11 @@ function dmShareSet(notes){
     if(cfg.s)o.sb=x[cfg.s]||"";
     if(x.sd)o.ds=x[cfg.b]||"";
     items[x.sid]=o;});});
+    ((notes&&notes.customSections)||[]).forEach(function(cs){(cs.items||[]).forEach(function(x){
+      if(!x||!x.sy||!x.sid)return;
+      var o={k:"cs",cid:cs.id,cn:cs.name||"Section",ti:x.ti||""};
+      if(x.sd)o.ds=x.tx||"";
+      items[x.sid]=o;});});
     _dmShWant=JSON.stringify(items);}catch(e){}
 }
 async function dmShareFlush(){
@@ -8163,7 +8168,7 @@ function App(){
         <span style={{fontFamily:"'Cinzel',serif",fontSize:14,color:"#c8affa",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{addMsg.name} added to combat</span>
       </div>
     </div>}
-    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.55.0</div>
+    <div style={{textAlign:"center",padding:"18px 0 10px",fontFamily:"'Cinzel',serif",fontSize:10,letterSpacing:2,color:"rgba(235,195,100,0.84)",userSelect:"none"}}>DM Screen · v1.57.0</div>
     {confirmState.open&&<ConfirmModal message={confirmState.message} confirmLabel={confirmState.confirmLabel} onYes={function(){if(confirmState.onConfirm)confirmState.onConfirm();setConfirmState({open:false,message:"",onConfirm:null});}} onNo={function(){setConfirmState({open:false,message:"",onConfirm:null});}}/>}
     <input type="file" accept="application/json,.json" ref={fileRef} style={{display:"none"}} onChange={doImport}/>
   </div>;
